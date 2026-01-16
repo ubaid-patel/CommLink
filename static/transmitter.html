@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Transmitter</title>
+    <style>
+        body {
+            font-family: monospace;
+            background: #0f172a;
+            color: #e5e7eb
+        }
+
+        h2 {
+            color: #38bdf8
+        }
+
+        .box {
+            background: #020617;
+            padding: 12px;
+            margin: 10px 0;
+            border-radius: 6px
+        }
+
+        textarea {
+            width: 100%;
+            height: 100px;
+            background: #020617;
+            color: #e5e7eb;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 8px;
+            resize: none;
+        }
+
+        button {
+            margin-top: 8px;
+            padding: 8px 12px;
+            background: #38bdf8;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        pre {
+            max-height: 300px;
+            overflow: auto;
+        }
+
+        /* ---------- Styled File Picker ---------- */
+        .file-btn {
+            display: inline-block;
+            padding: 8px 14px;
+            background: #1e293b;
+            border: 1px dashed #38bdf8;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            color: #38bdf8;
+            transition: all 0.2s ease;
+            margin-bottom: 6px;
+        }
+
+        .file-btn:hover {
+            background: #020617;
+            border-color: #7dd3fc;
+        }
+
+        .file-name {
+            display: block;
+            font-size: 12px;
+            color: #94a3b8;
+            margin-bottom: 8px;
+        }
+
+        /* ---------- Enhanced Textarea ---------- */
+        textarea {
+            height: 140px;
+            line-height: 1.5;
+            font-size: 14px;
+            transition: border 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        textarea:focus {
+            outline: none;
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.4);
+        }
+
+        /* ---------- Variable Delay Control ---------- */
+        .delay-box {
+            margin: 10px 0 6px;
+            padding: 10px;
+            background: #020617;
+            border: 1px solid #334155;
+            border-radius: 6px;
+        }
+
+        .delay-box label {
+            display: block;
+            font-size: 13px;
+            margin-bottom: 6px;
+            color: #7dd3fc;
+        }
+
+        .delay-box span {
+            font-weight: bold;
+            color: #38bdf8;
+        }
+
+        /* Slider styling */
+        .delay-box input[type="range"] {
+            width: 100%;
+            appearance: none;
+            height: 6px;
+            border-radius: 6px;
+            background: linear-gradient(90deg, #38bdf8, #0ea5e9);
+            outline: none;
+        }
+
+        /* WebKit */
+        .delay-box input[type="range"]::-webkit-slider-thumb {
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #020617;
+            cursor: pointer;
+        }
+
+        /* Firefox */
+        .delay-box input[type="range"]::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #020617;
+            cursor: pointer;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2>📡 Transmitter (Text Mode)</h2>
+
+    <div class="box">
+        Connected Receivers: <span id="clients">0</span>
+    </div>
+
+    <div class="box">
+        <h3>✍️ Text Input</h3>
+        <label class="file-btn">
+            📂 Choose .txt File
+            <input type="file" id="fileInput" accept=".txt" onchange="previewFile()" hidden />
+        </label>
+        <span id="fileName" class="file-name">No file selected</span>
+
+        <textarea id="textInput" placeholder="Type text to transmit..."></textarea>
+        <div class="delay-box">
+            <label>
+                ⏱️ Transmit Delay:
+                <span id="delayValue">100</span> ms
+            </label>
+            <input type="range" id="delaySlider" min="0" max="1000" step="10" value="100"
+                oninput="updateDelay(this.value)" />
+        </div>
+
+        <button onclick="transmit()">Transmit Data</button>
+        <button onclick="generateRandom()">Random Text</button>
+    </div>
+
+    <div class="box">
+        <h3>🧮 Hamming Encoding Process</h3>
+        <pre id="log"></pre>
+    </div>
+
+    <script>
+        const protocol = location.protocol === "https:" ? "wss://" : "ws://"
+        const ws = new WebSocket(`${protocol}${location.host}/ws`)
+
+        const log = document.getElementById("log")
+
+        let TRANSMIT_DELAY = 100
+        const NOISE_PROB = 0.08          // 8% chance per bit flip
+        function updateDelay(val) {
+            TRANSMIT_DELAY = Number(val)
+            document.getElementById("delayValue").innerText = val
+        }
+
+        ws.onopen = () => {
+            ws.send(JSON.stringify({
+                type: "hello",
+                role: "tx"
+            }))
+        }
+
+        ws.onmessage = e => {
+            const msg = JSON.parse(e.data)
+            if (msg.type === "clients")
+                document.getElementById("clients").innerText = msg.count
+        }
+
+        // -------- Hamming (12,8) --------
+        function hammingEncodeByte(byte) {
+            let d = []
+            for (let i = 0; i < 8; i++)
+                d[i + 1] = (byte >> (7 - i)) & 1
+
+            let p1 = d[1] ^ d[2] ^ d[4] ^ d[5] ^ d[7]
+            let p2 = d[1] ^ d[3] ^ d[4] ^ d[6] ^ d[7]
+            let p4 = d[2] ^ d[3] ^ d[4] ^ d[8]
+            let p8 = d[5] ^ d[6] ^ d[7] ^ d[8]
+
+            return [
+                p1, p2, d[1], p4, d[2], d[3], d[4],
+                p8, d[5], d[6], d[7], d[8]
+            ]
+        }
+
+        function addNoise(bits) {
+            const noisy = [...bits]
+
+            // flip exactly ONE random bit
+            const idx = Math.floor(Math.random() * 12)
+            noisy[idx] ^= 1
+
+            return noisy
+        }
+
+        async function sendText() {
+            const text = document.getElementById("textInput").value
+            if (!text) return alert("Enter some text")
+
+            log.textContent = ""
+
+            for (let i = 0; i < text.length; i++) {
+                const char = text[i]
+                const byte = text.charCodeAt(i)
+
+                const encoded = hammingEncodeByte(byte)
+                const noisy = addNoise(encoded)
+
+                log.textContent +=
+                    `──────────────────────────────
+CHAR '${char}' (${byte})
+[ENCODED]    ${encoded.join("")}
+[TX + NOISE] ${noisy.join("")}
+
+`
+
+                ws.send(JSON.stringify({
+                    type: "data",
+                    payload: noisy
+                }))
+
+                await new Promise(r => setTimeout(r, TRANSMIT_DELAY))
+            }
+
+            ws.send(JSON.stringify({ type: "eof" }))
+        }
+
+        function generateRandom(mode = "sentence") {
+
+            // ---- OLD MODE (backward compatible) ----
+            if (mode === "string") {
+                const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+                let result = ""
+                for (let i = 0; i < 50; i++)
+                    result += chars[Math.floor(Math.random() * chars.length)]
+
+                document.getElementById("textInput").value = result
+                return
+            }
+
+            // ---- NEW MODE: MEANINGFUL SENTENCES ----
+            const subjects = [
+                "The system", "A signal", "This network", "The algorithm",
+                "Our transmitter", "The receiver", "A packet", "The channel"
+            ]
+
+            const verbs = [
+                "detects", "transmits", "corrects", "processes",
+                "analyzes", "delivers", "encodes", "decodes"
+            ]
+
+            const objects = [
+                "errors", "data", "information", "messages",
+                "signals", "frames", "bytes", "bits"
+            ]
+
+            const adverbs = [
+                "reliably", "efficiently", "accurately",
+                "securely", "quickly", "smoothly"
+            ]
+
+            const sentenceCount = Math.floor(Math.random() * 1.5) + 1 // 2–4 sentences
+            let result = ""
+
+            for (let i = 0; i < sentenceCount; i++) {
+                const s = subjects[Math.floor(Math.random() * subjects.length)]
+                const v = verbs[Math.floor(Math.random() * verbs.length)]
+                const o = objects[Math.floor(Math.random() * objects.length)]
+                const a = adverbs[Math.floor(Math.random() * adverbs.length)]
+
+                result += `${s} ${v} ${o} ${a}. `
+            }
+
+            document.getElementById("textInput").value = result.trim()
+        }
+
+
+        function sendFile() {
+            const fileInput = document.getElementById("fileInput")
+            const file = fileInput.files[0]
+
+            if (!file) return alert("Select a .txt file")
+
+            if (!file.name.endsWith(".txt"))
+                return alert("Only .txt files are supported")
+
+            const reader = new FileReader()
+
+            reader.onload = () => {
+                document.getElementById("textInput").value = reader.result
+                sendText() // reuse existing logic (NO changes)
+            }
+
+            reader.readAsText(file)
+        }
+
+        async function transmit() {
+            const fileInput = document.getElementById("fileInput")
+            const file = fileInput.files[0]
+
+            // ---- Priority 1: TXT file ----
+            if (file) {
+                if (!file.name.endsWith(".txt"))
+                    return alert("Only .txt files are supported")
+
+                const reader = new FileReader()
+                reader.onload = () => {
+                    document.getElementById("textInput").value = reader.result
+                    sendText()
+                }
+                reader.readAsText(file)
+                return
+            }
+
+            // ---- Priority 2: Textarea ----
+            const text = document.getElementById("textInput").value
+            if (!text) return alert("Enter text or select a .txt file")
+
+            sendText()
+        }
+
+        function previewFile() {
+            const fileInput = document.getElementById("fileInput")
+            const file = fileInput.files[0]
+
+            if (!file) return
+
+            if (!file.name.endsWith(".txt")) {
+                alert("Only .txt files are supported")
+                fileInput.value = ""
+                return
+            }
+
+            const reader = new FileReader()
+            reader.onload = () => {
+                document.getElementById("textInput").value = reader.result
+            }
+            document.getElementById("fileName").innerText = file.name
+            reader.readAsText(file)
+        }
+    </script>
+
+
+</body>
+
+</html>

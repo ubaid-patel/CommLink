@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Receiver</title>
+  <style>
+    body { font-family: monospace; background:#020617; color:#e5e7eb }
+    h2 { color:#22c55e }
+    h3 { color:#38bdf8 }
+    pre { max-height:300px; overflow:auto; white-space:pre-wrap }
+    .box {
+      background:#020617;
+      border:1px solid #334155;
+      padding:10px;
+      margin-bottom:10px;
+      border-radius:6px
+    }
+  </style>
+</head>
+
+<body>
+
+<h2>📥 Receiver (Hamming 12,8)</h2>
+
+<div class="box">
+  <h3>🧾 Decoded Text</h3>
+  <b>❌ Without Correction:</b>
+  <pre id="textRaw"></pre>
+  <b>✅ With Correction:</b>
+  <pre id="textFixed"></pre>
+</div>
+
+<div class="box">
+  <h3>📡 Frame Details</h3>
+  <pre id="rx"></pre>
+</div>
+
+<button onclick="download()">Download .txt file</button>
+
+<script>
+const protocol = location.protocol === "https:" ? "wss://" : "ws://"
+const ws = new WebSocket(`${protocol}${location.host}/ws`)
+
+const rx = document.getElementById("rx")
+const textRawView = document.getElementById("textRaw")
+const textFixView = document.getElementById("textFixed")
+
+let sessionActive = false
+let rawBytes = []
+let fixedBytes = []
+
+// ---------- UI Buffers (PERFORMANCE FIX) ----------
+let rxBuffer = ""
+let rawTextBuffer = ""
+let fixedTextBuffer = ""
+let uiDirty = false
+
+// ---------- Hamming (12,8) ----------
+function syndrome(bits) {
+  const b = [null, ...bits]
+  return (
+    (b[1]^b[3]^b[5]^b[7]^b[9]^b[11]) * 1 +
+    (b[2]^b[3]^b[6]^b[7]^b[10]^b[11]) * 2 +
+    (b[4]^b[5]^b[6]^b[7]^b[12]) * 4 +
+    (b[8]^b[9]^b[10]^b[11]^b[12]) * 8
+  )
+}
+
+function decodeByte(bits) {
+  const b = [null, ...bits]
+  return (
+    (b[3]<<7)|(b[5]<<6)|(b[6]<<5)|(b[7]<<4)|
+    (b[9]<<3)|(b[10]<<2)|(b[11]<<1)|(b[12])
+  )
+}
+
+// ---------- WebSocket ----------
+ws.onopen = () => {
+  ws.send(JSON.stringify({ type:"hello", role:"rx" }))
+}
+
+ws.onmessage = e => {
+  const msg = JSON.parse(e.data)
+
+  if (msg.type === "data") {
+    if (!sessionActive) {
+      sessionActive = true
+      rawBytes = []
+      fixedBytes = []
+      rxBuffer = rawTextBuffer = fixedTextBuffer = ""
+      rx.textContent = ""
+      textRawView.textContent = ""
+      textFixView.textContent = ""
+    }
+
+    const bits = [...msg.payload]
+
+    const rawByte = decodeByte(bits)
+    const rawChar = String.fromCharCode(rawByte)
+
+    const errBit = syndrome(bits)
+    const correctedBits = [...bits]
+    if (errBit) correctedBits[errBit - 1] ^= 1
+
+    const fixedByte = decodeByte(correctedBits)
+    const fixedChar = String.fromCharCode(fixedByte)
+
+    rawBytes.push(rawByte)
+    fixedBytes.push(fixedByte)
+
+    // ---------- BUFFER (NO DOM TOUCH HERE) ----------
+    rxBuffer +=
+`[RX RAW]        ${bits.join("")}
+[DECODE RAW]    ${rawByte} ('${rawChar}')
+${errBit ? `[ERROR FOUND]  Bit ${errBit - 1}` : `[NO ERROR]`}
+[CORRECTED]     ${correctedBits.join("")}${errBit ? ` (bit ${errBit - 1} fixed)` : ""}
+[DECODE FIXED]  ${fixedByte} ('${fixedChar}')
+--------------------------------------------------
+`
+
+    rawTextBuffer += rawChar
+    fixedTextBuffer += fixedChar
+    uiDirty = true
+  }
+
+  if (msg.type === "eof") {
+    sessionActive = false
+    rxBuffer += "\n--- END OF TRANSMISSION ---\n"
+    uiDirty = true
+  }
+}
+
+// ---------- Render Loop (60 FPS max) ----------
+function renderUI() {
+  if (uiDirty) {
+    rx.textContent += rxBuffer
+    textRawView.textContent = rawTextBuffer
+    textFixView.textContent = fixedTextBuffer
+    rxBuffer = ""
+    uiDirty = false
+  }
+  requestAnimationFrame(renderUI)
+}
+renderUI()
+
+function download() {
+  if (!fixedTextBuffer) return alert("No data")
+  const blob = new Blob([fixedTextBuffer], { type:"text/plain;charset=utf-8" })
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(blob)
+  a.download = "received_corrected.txt"
+  a.click()
+}
+</script>
+
+</body>
+</html>
